@@ -1,0 +1,55 @@
+# odoo-sentinel configuration.
+# Copy to /etc/odoo-sentinel/sentinel.toml and adapt.
+#
+# Secrets never go in this file: it only names the environment variables
+# that hold them (see deploy/env.example).
+
+[sentinel]
+# hostname = "vps-1"          # shown in every alert; defaults to the machine name
+interval_seconds = 60          # how often `odoo-sentinel run` runs the checks
+cooldown_minutes = 30          # reminder interval while a problem persists
+state_file = "/var/lib/odoo-sentinel/state.json"
+
+[telegram]
+token_env = "SENTINEL_TELEGRAM_TOKEN"
+chat_ids = [123456789]         # only these chats receive alerts and may run commands
+
+# One HTTP check per tenant, built from a URL template.
+[checks.tenants]
+url = "https://{tenant}.example.com/web/health"
+names = ["acme", "bakery"]
+slow_ms = 3000
+
+[[checks.http]]
+name = "public website"
+url = "https://www.example.com/"
+
+# Odoo's gevent process. If it dies, POS and kitchen screens stop refreshing
+# while every normal page still loads, so HTTP checks alone would not notice.
+[[checks.tcp]]
+name = "odoo gevent"
+host = "127.0.0.1"
+port = 8072
+
+[[checks.disk]]
+path = "/"
+warn_percent = 80
+fail_percent = 90
+
+[checks.memory]
+warn_percent = 85
+fail_percent = 95
+
+# backup.sh from odoo-multitenant-stack writes backups/<tenant>/<tenant>_<ts>.dump;
+# per_subdirectory checks every tenant on its own.
+[[checks.backup]]
+directory = "/opt/odoo-mt/backups"
+pattern = "*.dump"
+max_age_hours = 26
+per_subdirectory = true
+
+# Needs `pip install 'odoo-sentinel[postgres]'` and a role with pg_monitor.
+[[checks.postgres]]
+dsn_env = "SENTINEL_PG_DSN"
+max_connections_percent = 80
+long_query_seconds = 300

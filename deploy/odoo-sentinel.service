@@ -1,0 +1,28 @@
+[Unit]
+Description=odoo-sentinel: health checks and Telegram alerts for Odoo
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=odoo-sentinel
+EnvironmentFile=/etc/odoo-sentinel/env
+ExecStart=/opt/odoo-sentinel/venv/bin/odoo-sentinel run -c /etc/odoo-sentinel/sentinel.toml
+Restart=always
+RestartSec=10
+
+# State lives in /var/lib/odoo-sentinel (matches state_file in the example config)
+StateDirectory=odoo-sentinel
+
+# Read-only view of the system: the sentinel only observes
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

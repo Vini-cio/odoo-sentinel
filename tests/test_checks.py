@@ -171,6 +171,26 @@ def test_backup_per_tenant_all_fresh(tmp_path: Path) -> None:
     assert "2 set(s)" in result.detail
 
 
+def test_backup_several_patterns_all_fresh(tmp_path: Path) -> None:
+    make_backup(tmp_path / "acme" / "acme_1.dump", 3)
+    make_backup(tmp_path / "acme" / "acme_1.filestore.tar.gz", 3)
+    patterns = ("*.dump", "*.filestore.tar.gz")
+    result = BackupCheck(tmp_path, pattern=patterns, per_subdirectory=True).run()
+    assert result.status is Status.OK, result.detail
+
+
+def test_backup_stale_filestore_is_not_hidden_by_a_fresh_dump(tmp_path: Path) -> None:
+    make_backup(tmp_path / "acme" / "acme_2.dump", 3)
+    make_backup(tmp_path / "acme" / "acme_1.filestore.tar.gz", 50)
+    make_backup(tmp_path / "bakery" / "bakery_2.dump", 3)
+    patterns = ("*.dump", "*.filestore.tar.gz")
+    result = BackupCheck(tmp_path, pattern=patterns, per_subdirectory=True).run()
+    assert result.status is Status.FAIL
+    assert result.detail == (
+        "acme: last *.filestore.tar.gz 50 h ago; bakery: no *.filestore.tar.gz files"
+    )
+
+
 def test_backup_per_tenant_without_folders(tmp_path: Path) -> None:
     assert BackupCheck(tmp_path, per_subdirectory=True).run().status is Status.FAIL
 

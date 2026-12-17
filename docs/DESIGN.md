@@ -39,6 +39,12 @@ If Telegram or the network is down, the next run sees the old state and
 produces the same alert again. A naive implementation records "alerted"
 first and silently loses the alert.
 
+With several chats, "accepted" means *at least one* chat got it. Requiring
+all of them looks safer but floods the chats that work: when one chat is
+permanently gone (bot removed from a group, blocked by a user), every run
+would resend the alert to everybody else. The broken chat is logged as an
+error on every attempt, and `test-telegram` exits 1 until it is fixed.
+
 The state file is written to a temp file and moved with `os.replace`, so a
 crash or full disk never leaves a half-written JSON. An unreadable state
 file is logged and ignored: worst case, an alert is sent twice.
@@ -53,7 +59,10 @@ that raises is reported as FAIL by the runner instead of killing the
 others.
 
 PostgreSQL is still tested for real in CI (a service container), because
-SQL against `pg_stat_activity` is exactly what mocks cannot validate.
+SQL against `pg_stat_activity` is exactly what mocks cannot validate. That
+test runs a slow query next to an equally slow session named `pg_dump` and
+expects only the first one to be reported: the nightly backup of a large
+database is long by design and must not raise a warning every night.
 
 ## No runtime dependencies
 

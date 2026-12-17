@@ -11,13 +11,15 @@ from odoo_sentinel.alerting import Alerter
 from odoo_sentinel.config import load_config
 
 
-def write_config(tmp_path: Path, port: int, telegram: bool = False) -> Path:
+def write_config(
+    tmp_path: Path, port: int, telegram: bool = False, chat_ids: str = "[111]"
+) -> Path:
     text = (
         f'[sentinel]\nhostname = "vps-test"\nstate_file = "{tmp_path / "state.json"}"\n'
         f'[[checks.tcp]]\nname = "gevent"\nhost = "127.0.0.1"\nport = {port}\ntimeout = 2\n'
     )
     if telegram:
-        text += "[telegram]\nchat_ids = [111]\n"
+        text += f"[telegram]\nchat_ids = {chat_ids}\n"
     path = tmp_path / "sentinel.toml"
     path.write_text(text)
     return path
@@ -81,6 +83,28 @@ def test_undelivered_alert_is_resent(
     fake_telegram.fail = False
     cli.main(["check", "-c", config])
     assert len(fake_telegram.sent) == 1
+
+
+def test_one_broken_chat_does_not_flood_the_others(
+    tmp_path: Path, closed_port: int, fake_telegram: FakeClient
+) -> None:
+    config = str(write_config(tmp_path, closed_port, telegram=True, chat_ids="[111, 222]"))
+    fake_telegram.broken_chats = {222}
+    for _ in range(3):
+        cli.main(["check", "-c", config])
+    assert [chat for chat, _ in fake_telegram.sent] == [111]
+
+
+def test_test_telegram_reports_partial_delivery(
+    tmp_path: Path,
+    listening_port: int,
+    fake_telegram: FakeClient,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config = str(write_config(tmp_path, listening_port, telegram=True, chat_ids="[111, 222]"))
+    fake_telegram.broken_chats = {222}
+    assert cli.main(["test-telegram", "-c", config]) == 1
+    assert "sent to 1 of 2 chat(s)" in capsys.readouterr().out
 
 
 def test_test_telegram(

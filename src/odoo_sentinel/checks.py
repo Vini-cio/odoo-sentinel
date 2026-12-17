@@ -57,6 +57,10 @@ def run_checks(checks: Iterable[Check]) -> list[CheckResult]:
     return results
 
 
+def _plural(count: int, one: str, many: str) -> str:
+    return f"{count} {one if count == 1 else many}"
+
+
 def _grade(value: float, warn: float, fail: float) -> Status:
     if value >= fail:
         return Status.FAIL
@@ -179,17 +183,26 @@ class BackupCheck:
     With ``per_subdirectory`` every child folder (one per tenant, as written by
     ``backup.sh`` in odoo-multitenant-stack) is checked on its own, so one
     tenant whose backup keeps failing is not hidden by the others.
+
+    ``pattern`` may list several kinds of file that make up one backup (for
+    Odoo: the database dump *and* the filestore archive). Each one must be
+    fresh: a recent dump next to a filestore archive from last month is a
+    backup that restores without attachments.
     """
 
     directory: Path
     max_age_hours: float = 26
-    pattern: str = "*.dump"
+    pattern: str | tuple[str, ...] = "*.dump"
     per_subdirectory: bool = False
     name: str = "backups"
     clock: Callable[[], float] = time.time
 
-    def _newest(self, folder: Path) -> Path | None:
-        files = (p for p in folder.rglob(self.pattern) if p.is_file())
+    @property
+    def patterns(self) -> tuple[str, ...]:
+        return (self.pattern,) if isinstance(self.pattern, str) else self.pattern
+
+    def _newest(self, folder: Path, pattern: str) -> Path | None:
+        files = (p for p in folder.rglob(pattern) if p.is_file())
         return max(files, key=lambda p: p.stat().st_mtime, default=None)
 
     def run(self) -> CheckResult:
@@ -205,21 +218,24 @@ class BackupCheck:
         now = self.clock()
         problems: list[str] = []
         ages: list[float] = []
+        several = len(self.patterns) > 1
         for folder in groups:
-            label = folder.name if self.per_subdirectory else str(folder)
-            newest = self._newest(folder)
-            if newest is None:
-                problems.append(f"{label}: no {self.pattern} files")
-                continue
-            stat = newest.stat()
-            if stat.st_size == 0:
-                problems.append(f"{label}: newest backup {newest.name} is empty")
-                continue
-            age = (now - stat.st_mtime) / 3600
-            if age > self.max_age_hours:
-                problems.append(f"{label}: last backup {age:.0f} h ago")
-            else:
-                ages.append(age)
+            for pattern in self.patterns:
+                label = folder.name if self.per_subdirectory else str(folder)
+                what = f"last {pattern}" if several else "last backup"
+                newest = self._newest(folder, pattern)
+                if newest is None:
+                    problems.append(f"{label}: no {pattern} files")
+                    continue
+                stat = newest.stat()
+                if stat.st_size == 0:
+                    problems.append(f"{label}: newest backup {newest.name} is empty")
+                    continue
+                age = (now - stat.st_mtime) / 3600
+                if age > self.max_age_hours:
+                    problems.append(f"{label}: {what} {age:.0f} h ago")
+                else:
+                    ages.append(age)
 
         if problems:
             return CheckResult(self.name, Status.FAIL, "; ".join(problems))
@@ -232,13 +248,24 @@ CONNECTIONS_SQL = "SELECT count(*), current_setting('max_connections')::int FROM
 
 # Long-running queries and sessions stuck on locks are what a bot hammering
 # the public website (website_visitor inserts) or a runaway report look like.
+# pg_dump and pg_restore are long by nature: the nightly backup of a big
+# database would otherwise raise a warning every night. They still count for
+# lock waits, where they matter.
 ACTIVITY_SQL = """
 SELECT
-    count(*) FILTER (WHERE state = 'active' AND now() - query_start > %s * interval '1 second'),
-    coalesce(max(extract(epoch FROM now() - query_start)) FILTER (WHERE state = 'active'), 0)::int,
+    count(*) FILTER (WHERE long_running),
+    coalesce(max(running_for) FILTER (WHERE countable), 0)::int,
     count(*) FILTER (WHERE wait_event_type = 'Lock')
-FROM pg_stat_activity
-WHERE pid <> pg_backend_pid() AND backend_type = 'client backend'
+FROM (
+    SELECT
+        wait_event_type,
+        extract(epoch FROM now() - query_start) AS running_for,
+        state = 'active' AND application_name NOT IN ('pg_dump', 'pg_restore') AS countable,
+        state = 'active' AND application_name NOT IN ('pg_dump', 'pg_restore')
+            AND now() - query_start > %s * interval '1 second' AS long_running
+    FROM pg_stat_activity
+    WHERE pid <> pg_backend_pid() AND backend_type = 'client backend'
+) AS sessions
 """
 
 
@@ -287,10 +314,10 @@ class PostgresCheck:
         if long_queries:
             status = Status.WARN
             detail.append(
-                f"{long_queries} queries running > {self.long_query_seconds} s "
-                f"(longest {longest} s)"
+                f"{_plural(long_queries, 'query', 'queries')} running"
+                f" > {self.long_query_seconds} s (longest {longest} s)"
             )
         if lock_waits:
             status = Status.WARN
-            detail.append(f"{lock_waits} sessions waiting on locks")
+            detail.append(f"{_plural(lock_waits, 'session', 'sessions')} waiting on locks")
         return CheckResult(self.name, status, ", ".join(detail))

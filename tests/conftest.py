@@ -53,12 +53,15 @@ class FakeClient:
         self.updates = list(updates or [])
         self.offsets: list[int] = []
         self.fail = fail
+        self.broken_chats: set[int] = set()
 
     def send_message(self, chat_id: int, text: str) -> None:
         from odoo_sentinel.telegram import TelegramError
 
         if self.fail:
             raise TelegramError("sendMessage: network error")
+        if chat_id in self.broken_chats:
+            raise TelegramError("sendMessage: Bad Request: chat not found")
         self.sent.append((chat_id, text))
 
     def get_updates(self, offset: int, poll_timeout: int) -> list[dict[str, Any]]:

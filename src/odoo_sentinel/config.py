@@ -189,7 +189,7 @@ def _parse_checks(table: Mapping[str, Any], env: Mapping[str, str]) -> list[Chec
             BackupCheck(
                 directory=Path(_get(t, "directory", str, where)).expanduser(),
                 max_age_hours=float(max_age),
-                pattern=_get(t, "pattern", str, where, "*.dump"),
+                pattern=_patterns(_get(t, "pattern", (str, list), where, "*.dump"), where),
                 per_subdirectory=_get(t, "per_subdirectory", bool, where, False),
                 name=_get(t, "name", str, where, "backups"),
             )
@@ -268,6 +268,14 @@ def _thresholds(
     if not 0 < w < f <= 100:
         raise ConfigError(f"{where}: need 0 < warn_percent < fail_percent <= 100")
     return w, f
+
+
+def _patterns(value: str | list[Any], where: str) -> str | tuple[str, ...]:
+    if isinstance(value, str):
+        return value
+    if not value or not all(isinstance(p, str) and p for p in value):
+        raise ConfigError(f"{where}: pattern must be a string or a non-empty list of strings")
+    return tuple(value)
 
 
 def _http_url(url: str, where: str) -> str:

@@ -29,26 +29,34 @@ def make_client(cfg: Config) -> TelegramClient | None:
     return TelegramClient(cfg.telegram.token) if cfg.telegram else None
 
 
-def broadcast(client: TelegramClient, chat_ids: Sequence[int], text: str) -> bool:
-    delivered = True
+def broadcast(client: TelegramClient, chat_ids: Sequence[int], text: str) -> int:
+    """Send ``text`` to every chat; return how many chats accepted it."""
+    delivered = 0
     for chat_id in chat_ids:
         try:
             client.send_message(chat_id, text)
         except TelegramError as exc:
             log.error("could not notify chat %s: %s", chat_id, exc)
-            delivered = False
+        else:
+            delivered += 1
     return delivered
 
 
 def run_cycle(cfg: Config, alerter: Alerter, client: TelegramClient | None) -> list[CheckResult]:
-    """Run the checks, send what changed, and persist state only once delivered."""
+    """Run the checks, send what changed, and persist state only once delivered.
+
+    "Delivered" means at least one chat got the message. Waiting for every
+    chat would resend the alert on every run to the chats that did get it
+    whenever one chat is permanently broken (bot removed from a group,
+    blocked by a user): exactly the flood the alerter exists to prevent.
+    """
     results = run_checks(cfg.checks)
     evaluation = alerter.evaluate(results)
     if evaluation.notifications:
         text = format_notifications(cfg.hostname, evaluation.notifications)
         if client is not None and cfg.telegram is not None:
             if not broadcast(client, cfg.telegram.chat_ids, text):
-                log.warning("alert not delivered, it will be retried on the next run")
+                log.warning("alert not delivered to any chat, it will be retried on the next run")
                 return results
         else:
             log.warning("alert (Telegram not configured):\n%s", text)
@@ -128,10 +136,9 @@ def _cmd_test(cfg: Config, args: argparse.Namespace) -> int:
         print("no [telegram] section in the config", file=sys.stderr)
         return 2
     text = f"👋 Test message from odoo-sentinel on <b>{escape(cfg.hostname)}</b>"
-    if broadcast(client, cfg.telegram.chat_ids, text):
-        print(f"sent to {len(cfg.telegram.chat_ids)} chat(s)")
-        return 0
-    return 1
+    delivered = broadcast(client, cfg.telegram.chat_ids, text)
+    print(f"sent to {delivered} of {len(cfg.telegram.chat_ids)} chat(s)")
+    return 0 if delivered == len(cfg.telegram.chat_ids) else 1
 
 
 def build_parser() -> argparse.ArgumentParser:

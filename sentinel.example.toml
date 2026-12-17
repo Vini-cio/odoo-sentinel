@@ -40,11 +40,13 @@ fail_percent = 90
 warn_percent = 85
 fail_percent = 95
 
-# backup.sh from odoo-multitenant-stack writes backups/<tenant>/<tenant>_<ts>.dump;
-# per_subdirectory checks every tenant on its own.
+# backup.sh from odoo-multitenant-stack writes, per tenant,
+# backups/<tenant>/<tenant>_<ts>.dump and <tenant>_<ts>.filestore.tar.gz.
+# per_subdirectory checks every tenant on its own; each pattern must be fresh
+# (a database without its attachments is half a backup).
 [[checks.backup]]
 directory = "/opt/odoo-mt/backups"
-pattern = "*.dump"
+pattern = ["*.dump", "*.filestore.tar.gz"]
 max_age_hours = 26
 per_subdirectory = true
 

@@ -47,6 +47,15 @@ def test_example_config_is_valid() -> None:
     assert cfg.telegram.chat_ids == (123456789,)
     assert cfg.cooldown_seconds == 1800
     assert cfg.state_file == Path("/var/lib/odoo-sentinel/state.json")
+    backup = cfg.checks[6]
+    assert isinstance(backup, BackupCheck)
+    assert backup.patterns == ("*.dump", "*.filestore.tar.gz")
+
+
+@pytest.mark.parametrize("pattern", ["[]", '[""]', "[1]", "3"])
+def test_invalid_backup_pattern(pattern: str) -> None:
+    with pytest.raises(ConfigError, match="pattern"):
+        parse(f'[[checks.backup]]\ndirectory = "/tmp"\npattern = {pattern}\n')
 
 
 def test_defaults() -> None:

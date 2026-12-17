@@ -8,14 +8,17 @@
 Health checks and **Telegram alerts** for self-hosted Odoo servers, designed for
 the small VPS that runs a handful of clients and has nobody watching dashboards.
 
-```
-🔴 vps-1
-🔴 odoo gevent: 127.0.0.1:8072 not reachable ([Errno 111] Connection refused)
-⚠️ postgres: 41/100 connections, 3 queries running > 300 s (longest 912 s)
+<p>
+  <img src="docs/telegram-outage.png" width="49%" alt="Odoo goes down: one alert, a reminder after the cooldown, then a recovery message with the downtime">
+  <img src="docs/telegram-incident.png" width="49%" alt="A stale filestore backup and PostgreSQL lock waits, /status in the middle of the incident, each check recovering on its own">
+</p>
 
-✅ vps-1
-✅ odoo gevent recovered after 7 min
-```
+<sub>Real messages from a session against
+[odoo-multitenant-stack](https://github.com/Vini-cio/odoo-multitenant-stack)
+running in Docker, with the sentinel on the same network. Left: Odoo stopped
+for two minutes. Right: one tenant's filestore archive 30 h old while three
+sessions wait on a row lock; then the backup runs and the lock is released.
+The messages were captured at the Telegram client and laid out as a chat.</sub>
 
 It grew out of a shell script I ran from cron for a multi-tenant Odoo setup. The
 script told me *something* was wrong; it did not say when it was fixed, repeated
@@ -30,8 +33,8 @@ is the rewrite as a tested Python package.
 | `tcp` | Odoo's **gevent port** (8072) dead: POS / kitchen screens stop refreshing while every normal page still loads |
 | `disk` | disk filling up (filestore, logs, local backups) |
 | `memory` | RAM pressure before the OOM killer picks Odoo or PostgreSQL |
-| `backup` | newest backup too old or empty, **per tenant** |
-| `postgres` | connections near `max_connections`, long-running queries, sessions waiting on locks (what a bot hammering `website_visitor` looks like) |
+| `backup` | newest backup too old or empty, **per tenant**, for every kind of file (database dump *and* filestore archive) |
+| `postgres` | connections near `max_connections`, long-running queries (the nightly `pg_dump` excluded), sessions waiting on locks (what a bot hammering `website_visitor` looks like) |
 
 ## How it alerts
 
@@ -39,7 +42,8 @@ is the rewrite as a tested Python package.
 - **Reminder** while it stays broken (`cooldown_minutes`), **immediately** if it gets worse (WARN → FAIL).
 - **Recovery message** with the downtime.
 - **No lost alerts:** state is saved only after Telegram accepted the message, so
-  an alert that failed to send is retried on the next run.
+  an alert that failed to send is retried on the next run. With several chats,
+  one broken chat does not make the others receive the same alert every run.
 - Telegram rate limits (`429 retry_after`) are honoured.
 
 ## Telegram commands
@@ -90,6 +94,11 @@ odoo-sentinel check --no-alerts -c sentinel.toml # just print
 odoo-sentinel run -c sentinel.toml               # daemon: checks + /status commands
 ```
 
+The same checks from a terminal, during and after the incident above (exit
+code 1 when something fails, for cron or scripts):
+
+![odoo-sentinel check output while a backup is stale and PostgreSQL sessions wait on locks, then all OK](docs/check.png)
+
 **As a service** (recommended, enables commands): [`deploy/odoo-sentinel.service`](deploy/odoo-sentinel.service)
 
 ```bash
@@ -110,7 +119,8 @@ journalctl -u odoo-sentinel -f
 Works with [odoo-multitenant-stack](https://github.com/Vini-cio/odoo-multitenant-stack):
 
 - `[checks.tenants]` with `url = "https://{tenant}.your-domain.com/web/health"`
-- `[[checks.backup]]` on its `backups/` folder with `per_subdirectory = true`
+- `[[checks.backup]]` on its `backups/` folder with `per_subdirectory = true` and
+  `pattern = ["*.dump", "*.filestore.tar.gz"]`
 - That stack does not publish ports 8072 and 5432 to the host. To use the `tcp`
   and `postgres` checks, publish them on `127.0.0.1` only (`"127.0.0.1:8072:8072"`).
 
